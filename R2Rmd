@@ -53,6 +53,9 @@
 # plot(x,pch=19,frame=F)
 # ##f}
 
+function dbg(x) {
+    print("    dbg: ",x)
+}
 function beginHiddenCode() {
     print ""
     print "```{r eval=TRUE, include=FALSE, echo=FALSE, results='hide', error=TRUE, message=FALSE, warning=FALSE}"
@@ -89,15 +92,15 @@ function addDefaults(opts) {
     n_defaults=7
     opts2=opts
     gsub("[[:space:]]*","",opts2)
-    if (DBG) print("----------------------")
-    if (DBG) print("opts:" opts)
+    if (DBG) dbg("----------------------")
+    if (DBG) dbg("opts:" opts)
     for (i=1;i<=n_defaults;i++) {
         if (index(opts2,defaults[i,1] "=")==0) {
             if (length(opts)>0) opts=opts ", "
             opts=opts defaults[i,1] "=" defaults[i,2]
         }
     }
-    if (DBG) print("opts:" opts)
+    if (DBG) dbg("opts:" opts)
     return opts
 }
 function beginRCode(opts) {
@@ -140,9 +143,9 @@ function isInCode() {
 
 BEGIN {
     DBG=0
-    if (DBG) print("R2Rmd v8")
+    if (DBG) dbg("R2Rmd v9")
     prn=1
-    ignore=0
+    ignore[0]=0
     inCode=0
     inIf=0
     code="" # one of CODE_xxx
@@ -158,95 +161,120 @@ END {
     }
 }
 
+    {
+    if (DBG) print
+}
+
 /^[[:space:]]*##set .*/ {
-    if (DBG) print("*** setting var ***")
+    if (DBG) dbg("*** setting var ***")
     var=$0
     gsub("^[[:space:]]*##set[[:space:]]+","",var)
     gsub("[[:space:]]*=.*$","",var)
-    if (DBG) print("var",var)
+    if (DBG) dbg("var " var)
     val=$0
     gsub("^[[:space:]]*##set[[:space:]]+[_[:alpha:]]+[[:space:]]*=[[:space:]]*","",val)
     gsub("[[:space:]]*$","",val)
-    if (DBG) print("val",val)
+    if (DBG) dbg("val " val)
     vars[var]=val
     next
 }
 
 /^[[:space:]]*##if .*/ {
-    if (DBG) print("*** if ***")
+    if (DBG) dbg("*** if ***")
     var=$0
     gsub("^[[:space:]]*##if[[:space:]]+","",var)
     gsub("[[:space:]]*$","",var)
-    if (DBG) print("var",var)
-    inIf=1
-    if (var in vars) {
-        if (DBG) print("var defined")
-        if (DBG) print("var value:",vars[var])
-        if (vars[var]==0) {
-            ignore=1
+    if (DBG) dbg("var "var)
+    inIf=inIf+1
+    if (!ignore[inIf-1]) {
+        if (DBG) dbg("parent \"if\" branch executed, process this \"elseif\"")
+        ign=0
+        if (var in vars) {
+            if (DBG) dbg("var defined")
+            if (DBG) dbg("var value:" vars[var])
+            if (vars[var]==0) {
+                ign=1
+            }
+        } else {
+            dbg("Warning: var" var "does not exist.")
+            ign=1
         }
     } else {
-        print("Warning: var",var,"does not exist.")
-        ignore=1
+        if (DBG) dbg("parent \"if\" branch not executed, ignore this \"elseif\"")
+        ign=1
     }
+    ignore[inIf]=ign
     next
 }
 
 /^[[:space:]]*##elseif .*/ {
-    if (DBG) print("*** elseif ***")
+    if (DBG) dbg("*** elseif ***")
     if (!inIf) {
         print
         print("Error: not inside conditional block.")
     }
-    if (ignore) {
-        if (DBG) print("\"if\" branch not executed, process the \"else\" branch")
-        var=$0
-        gsub("^[[:space:]]*##elseif[[:space:]]+","",var)
-        gsub("[[:space:]]*$","",var)
-        if (DBG) print("var",var)
-        ignore=0
-        if (var in vars) {
-            if (DBG) print("var defined")
-            if (DBG) print("var value:",vars[var])
-            if (vars[var]==0) {
-                ignore=1
+    if (!ignore[inIf-1]) {
+        if (DBG) dbg("parent \"if\" branch executed, process this \"elseif\"")
+        if (ignore[inIf]) {
+            if (DBG) dbg("\"if\" branch not executed, process the \"else\" branch")
+            var=$0
+            gsub("^[[:space:]]*##elseif[[:space:]]+","",var)
+            gsub("[[:space:]]*$","",var)
+            if (DBG) dbg("var " var)
+            ign=0
+            if (var in vars) {
+                if (DBG) dbg("var defined")
+                if (DBG) dbg("var value:" vars[var])
+                if (vars[var]==0) {
+                    ign=1
+                }
+            } else {
+                print("Warning: var",var,"does not exist.")
+                ign=1
             }
         } else {
-            print("Warning: var",var,"does not exist.")
-            ignore=1
+            if (DBG) dbg("\"if\" branch executed, ignoring the \"else\" branch")
+            ign=1
         }
     } else {
-        if (DBG) print("\"if\" branch executed, ignroing the \"else\" branch")
-        ignore=1
+        if (DBG) dbg("parent \"if\" branch not executed, ignore this \"elseif\"")
+        ign=1
     }
-    if (DBG) print("ignore now:",ignore)
+    if (DBG) dbg("ignore now:" ign)
+    ignore[inIf]=ign
     next
 }
 
 /^[[:space:]]*##else/ {
-    if (DBG) print("*** else ***")
+    if (DBG) dbg("*** else ***")
     if (!inIf) {
         print
         print("Error: not inside conditional block.")
     }
-    ignore=1-ignore
-    if (DBG) print("ignore now:",ignore)
+    if (!ignore[inIf-1]) {
+        if (DBG) dbg("parent \"if\" branch executed, process this \"elseif\"")
+        ignore[inIf]=1-ignore[inIf]
+    } else {
+        if (DBG) dbg("parent \"if\" branch not executed, ignore this \"elseif\"")
+        ignore[inIf]=1
+    }
+    if (DBG) dbg("ignore now:" ignore[inIf])
     next
 }
 
 /^[[:space:]]*##endif/ {
-    if (DBG) print("*** endif ***")
-    if (!inIf) {
+    if (DBG) dbg("*** endif ***")
+    if (inIf==0) {
         print
         print("Error: not inside conditional block.")
     }
-    inIf=0
-    ignore=0
+    inIf=inIf-1
+    delete ignore[inIf]
     next
 }
 
 /^[[:space:]]*##t.*/ {
-    if (ignore) next
+    if (ignore[inIf]) next
     if (isInCode()) {
         endCode()
     }
@@ -256,8 +284,8 @@ END {
 }
 
 /^[[:space:]]*##p.*/ {
-    if (ignore) next
-    if (DBG) print("*** new page ***")
+    if (ignore[inIf]) next
+    if (DBG) dbg("*** new page ***")
     if (isInCode()) {
         endCode()
     }
@@ -266,9 +294,9 @@ END {
 }
 
 /^[[:space:]]*##r\{.*/ {
-    if (ignore) next
-    if (DBG) print("*** r-multi-line-begin ***")
-    if (DBG) print($0)
+    if (ignore[inIf]) next
+    if (DBG) dbg("*** r-multi-line-begin ***")
+    if (DBG) dbg($0)
     if (isInCode()) {
         endCode()
     }
@@ -278,16 +306,16 @@ END {
 }
 
 /^[[:space:]]*##r\}.*/ {
-    if (ignore) next
-    if (DBG) print("*** r-multi-line-end ***")
+    if (ignore[inIf]) next
+    if (DBG) dbg("*** r-multi-line-end ***")
     endCode()
     next
 }
 
 /^[[:space:]]*##re.*/ {
-    if (ignore) next
-    if (DBG) print("*** r-single-line-begin-with-echo ***")
-    if (DBG) print("isInRCode():" isInRCode())
+    if (ignore[inIf]) next
+    if (DBG) dbg("*** r-single-line-begin-with-echo ***")
+    if (DBG) dbg("isInRCode():" isInRCode())
     if (!isInRCode()) {
         beginRSingleLineCodeWithEcho()
     } 
@@ -297,9 +325,9 @@ END {
 }
 
 /^[[:space:]]*##r.*/ {
-    if (ignore) next
-    if (DBG) print("*** r-single-line-begin ***")
-    if (DBG) print("isInRCode():" isInRCode())
+    if (ignore[inIf]) next
+    if (DBG) dbg("*** r-single-line-begin ***")
+    if (DBG) dbg("isInRCode():" isInRCode())
     if (!isInRCode()) {
         beginRSingleLineCode()
     } 
@@ -310,7 +338,7 @@ END {
 
 # vertical space
 /^[[:space:]]*##v.*/ {
-    if (ignore) next
+    if (ignore[inIf]) next
     if (isInCode()) {
         endCode()
     }
@@ -328,7 +356,7 @@ END {
 }
 
 /^[[:space:]]*##f{.*/ {
-    if (ignore) next
+    if (ignore[inIf]) next
     if (isInCode()) {
         endCode()
     }
@@ -338,7 +366,7 @@ END {
 }
 
 /^[[:space:]]*##f}.*/ {
-    if (ignore) next
+    if (ignore[inIf]) next
     endCode()
     next
 }
@@ -358,7 +386,8 @@ END {
 # transition from ##t or single-line R code to hidden R code
 # or part of R code or a figure
     {
-    if (ignore) next
+    if (DBG) print
+    if (ignore[inIf]) next
 #    print("inCode=")
 #    print(inCode)
 #    print("code=")
@@ -366,8 +395,8 @@ END {
     if (isInRSingleLineCode()) {
         endCode()
     }
-    if (DBG) print("(empty pattern)")
-    if (DBG) print("  length of $0:", length($0))
+    if (DBG) dbg("(empty pattern)")
+    if (DBG) dbg("  length of $0:" length($0))
     if (!isInCode() && length($0)) {
         beginHiddenCode()
         code="hidden"
