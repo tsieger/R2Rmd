@@ -1,0 +1,395 @@
+#!/bin/awk -f
+
+# A simple translator from R code enriched with special tags to Rmd document.
+#
+# The tags recognized include:
+# ##t - text line
+# ##v<num> - vertical space
+# ##p - new page
+# ##r <r expresion(s) to evaluate and display results>
+# ##re <r expresion(s) to show, evaluate and display results>
+# ##r{ [chunk_name] - begin of R code to evaluate and display results (with optional chunk name)
+# ##r} - end of R code
+# ##f{ [opts] - begin of picture (with optional figure options) 
+# ##f} - end of picture
+# ##set VAR=VALUE
+# ##if VAR - begin of conditional chunk that will be processed if VAR is nonzero
+# ##else - else branch
+# ##elseif VAR - begin of conditional chunk that will be processed if VAR is nonzero
+# ##endif - end of conditional chunk
+#
+# Example:
+#
+# #-- text heading
+# ##t # Demo of R2Rmd
+#
+# #-- regular R code that gets evaluated, but not shown
+# x<-1:10
+#
+# #-- text followed by R code (whose result gets shown)
+# ##t Data is:
+# ##r x
+#
+# #-- text line with inline R code
+# ##t The minimum of data is `r min(x)`.
+#
+# #-- text followed by R code (which gets shown along with its result)
+# ##t Data is:
+# ##re x
+#
+# #-- text followed by multi-line R code
+# ##t Result of longer code:
+# ##r{longer_code
+# rbind(x,
+#  rev(x))
+# ##r}
+#
+# # -- vertical space
+# ##t (vertical space follows)
+# ##v5
+#
+# #-- figure
+# ##f{fig.width=3,fig.height=3
+# plot(x,pch=19,frame=F)
+# ##f}
+
+function beginHiddenCode() {
+    print ""
+    print "```{r eval=TRUE, include=FALSE, echo=FALSE, results='hide', error=TRUE, message=FALSE, warning=FALSE}"
+    inCode=1
+    code=CODE_HIDDEN
+}
+function beginRSingleLineCode() {
+    print ""
+    print "```{r eval=TRUE, include=TRUE, echo=FALSE, results='markup', error=TRUE, message=FALSE, warning=FALSE}"
+    inCode=1
+    code=CODE_R_SINGLE_LINE
+}
+function beginRSingleLineCodeWithEcho() {
+    print ""
+    print "```{r eval=TRUE, include=TRUE, echo=TRUE, results='markup', error=TRUE, message=FALSE, warning=FALSE}"
+    inCode=1
+    code=CODE_R_SINGLE_LINE
+}
+function addDefaults(opts) {
+    defaults[1,1]="eval"
+    defaults[1,2]="TRUE"
+    defaults[2,1]="include"
+    defaults[2,2]="TRUE"
+    defaults[3,1]="echo"
+    defaults[3,2]="FALSE"
+    defaults[4,1]="results"
+    defaults[4,2]="'markup'"
+    defaults[5,1]="error"
+    defaults[5,2]="TRUE"
+    defaults[6,1]="message"
+    defaults[6,2]="FALSE"
+    defaults[7,1]="warning"
+    defaults[7,2]="FALSE"
+    n_defaults=7
+    opts2=opts
+    gsub("[[:space:]]*","",opts2)
+    if (DBG) print("----------------------")
+    if (DBG) print("opts:" opts)
+    for (i=1;i<=n_defaults;i++) {
+        if (index(opts2,defaults[i,1] "=")==0) {
+            if (length(opts)>0) opts=opts ", "
+            opts=opts defaults[i,1] "=" defaults[i,2]
+        }
+    }
+    if (DBG) print("opts:" opts)
+    return opts
+}
+function beginRCode(opts) {
+    opts=addDefaults(opts)
+    print ""
+    print "```{r " opts " }"
+    inCode=1
+    code=CODE_R
+}
+function beginPicCode(opts) {
+    s="r eval=TRUE, include=TRUE, echo=FALSE, results='markup', error=TRUE, message=FALSE, warning=FALSE, fig.retina=2 "; #fig.aling='center' does not work?
+    if (length(opts)>0) {
+        s=s "," opts;
+    }
+    print ""
+    print "```{" s "}"
+    inCode=1
+    code=CODE_PIC
+}
+function endCode() {
+    print "```"
+    print ""
+    inCode=0
+}
+function isInRSingleLineCode() {
+    return inCode && code==CODE_R_SINGLE_LINE
+}
+function isInRMultiLineCode() {
+    return inCode && code==CODE_R_MULTI_LINE
+}
+function isInRCode() {
+    return isInRSingleLineCode() || isInRMultiLineCode()
+}
+function isInPicCode() {
+    return inCode && code==CODE_PIC
+}
+function isInCode() {
+    return inCode
+}
+
+BEGIN {
+    DBG=0
+    if (DBG) print("R2Rmd v8")
+    prn=1
+    ignore=0
+    inCode=0
+    inIf=0
+    code="" # one of CODE_xxx
+    CODE_R="r"
+    CODE_R_SINGLE_LINE="r-single-line"
+    CODE_PIC="fig"
+    CODE_HIDDEN="hidden"
+}
+
+END {
+    if (isInCode()) {
+        endCode()
+    }
+}
+
+/^[[:space:]]*##set .*/ {
+    if (DBG) print("*** setting var ***")
+    var=$0
+    gsub("^[[:space:]]*##set[[:space:]]+","",var)
+    gsub("[[:space:]]*=.*$","",var)
+    if (DBG) print("var",var)
+    val=$0
+    gsub("^[[:space:]]*##set[[:space:]]+[_[:alpha:]]+[[:space:]]*=[[:space:]]*","",val)
+    gsub("[[:space:]]*$","",val)
+    if (DBG) print("val",val)
+    vars[var]=val
+    next
+}
+
+/^[[:space:]]*##if .*/ {
+    if (DBG) print("*** if ***")
+    var=$0
+    gsub("^[[:space:]]*##if[[:space:]]+","",var)
+    gsub("[[:space:]]*$","",var)
+    if (DBG) print("var",var)
+    inIf=1
+    if (var in vars) {
+        if (DBG) print("var defined")
+        if (DBG) print("var value:",vars[var])
+        if (vars[var]==0) {
+            ignore=1
+        }
+    } else {
+        print("Warning: var",var,"does not exist.")
+        ignore=1
+    }
+    next
+}
+
+/^[[:space:]]*##elseif .*/ {
+    if (DBG) print("*** elseif ***")
+    if (!inIf) {
+        print
+        print("Error: not inside conditional block.")
+    }
+    if (ignore) {
+        if (DBG) print("\"if\" branch not executed, process the \"else\" branch")
+        var=$0
+        gsub("^[[:space:]]*##elseif[[:space:]]+","",var)
+        gsub("[[:space:]]*$","",var)
+        if (DBG) print("var",var)
+        ignore=0
+        if (var in vars) {
+            if (DBG) print("var defined")
+            if (DBG) print("var value:",vars[var])
+            if (vars[var]==0) {
+                ignore=1
+            }
+        } else {
+            print("Warning: var",var,"does not exist.")
+            ignore=1
+        }
+    } else {
+        if (DBG) print("\"if\" branch executed, ignroing the \"else\" branch")
+        ignore=1
+    }
+    if (DBG) print("ignore now:",ignore)
+    next
+}
+
+/^[[:space:]]*##else/ {
+    if (DBG) print("*** else ***")
+    if (!inIf) {
+        print
+        print("Error: not inside conditional block.")
+    }
+    ignore=1-ignore
+    if (DBG) print("ignore now:",ignore)
+    next
+}
+
+/^[[:space:]]*##endif/ {
+    if (DBG) print("*** endif ***")
+    if (!inIf) {
+        print
+        print("Error: not inside conditional block.")
+    }
+    inIf=0
+    ignore=0
+    next
+}
+
+/^[[:space:]]*##t.*/ {
+    if (ignore) next
+    if (isInCode()) {
+        endCode()
+    }
+    gsub("^[[:space:]]*##t[[:space:]]*","")
+    print
+    next
+}
+
+/^[[:space:]]*##p.*/ {
+    if (ignore) next
+    if (DBG) print("*** new page ***")
+    if (isInCode()) {
+        endCode()
+    }
+    print("\\newpage")
+    next
+}
+
+/^[[:space:]]*##r\{.*/ {
+    if (ignore) next
+    if (DBG) print("*** r-multi-line-begin ***")
+    if (DBG) print($0)
+    if (isInCode()) {
+        endCode()
+    }
+    gsub("^[[:space:]]*##r\\{[[:space:]]*","")
+    beginRCode($0)
+    next
+}
+
+/^[[:space:]]*##r\}.*/ {
+    if (ignore) next
+    if (DBG) print("*** r-multi-line-end ***")
+    endCode()
+    next
+}
+
+/^[[:space:]]*##re.*/ {
+    if (ignore) next
+    if (DBG) print("*** r-single-line-begin-with-echo ***")
+    if (DBG) print("isInRCode():" isInRCode())
+    if (!isInRCode()) {
+        beginRSingleLineCodeWithEcho()
+    } 
+    gsub("^[[:space:]]*##re[[:space:]]*","")
+    print
+    next
+}
+
+/^[[:space:]]*##r.*/ {
+    if (ignore) next
+    if (DBG) print("*** r-single-line-begin ***")
+    if (DBG) print("isInRCode():" isInRCode())
+    if (!isInRCode()) {
+        beginRSingleLineCode()
+    } 
+    gsub("^[[:space:]]*##r[[:space:]]*","")
+    print
+    next
+}
+
+# vertical space
+/^[[:space:]]*##v.*/ {
+    if (ignore) next
+    if (isInCode()) {
+        endCode()
+    }
+    gsub("^[[:space:]]*##v[[:space:]]*","")
+    if (length($0)>0) {
+        n=strtonum($0)
+    } else {
+        n=1
+    }
+    for (i=0; i<n; i++) {
+        print "&nbsp;"
+        print ""
+    }
+    next
+}
+
+/^[[:space:]]*##f{.*/ {
+    if (ignore) next
+    if (isInCode()) {
+        endCode()
+    }
+    gsub("^[[:space:]]*##f{[[:space:]]*","")
+    beginPicCode($0)
+    next
+}
+
+/^[[:space:]]*##f}.*/ {
+    if (ignore) next
+    endCode()
+    next
+}
+
+# disabled: needed to split this line into arguments to figure and the code to plot the figure
+#/^[[:space:]]*##f[^{}]+.*/ {
+#    if (inCode) {
+#        endCode()
+#    }
+#    gsub("^[[:space:]]*##f[[:space:]]*","")
+#    beginPicCode($0)
+#    print
+#    endCode()
+#    next
+#}
+
+# transition from ##t or single-line R code to hidden R code
+# or part of R code or a figure
+    {
+    if (ignore) next
+#    print("inCode=")
+#    print(inCode)
+#    print("code=")
+#    print(code)
+    if (isInRSingleLineCode()) {
+        endCode()
+    }
+    if (DBG) print("(empty pattern)")
+    if (DBG) print("  length of $0:", length($0))
+    if (!isInCode() && length($0)) {
+        beginHiddenCode()
+        code="hidden"
+    }
+    
+    # remove trailing comments from R code to get rid of problems with lines like this:
+    #  y<-a$a
+    #  x<-1 # a comment
+    #  y<-a$a
+    # produces the error "! You can't use `macro parameter character #' in math mode."
+    #
+    # the following approach:
+    #   gsub("#.*$","")
+    # does NOT work, as it would remove from within character strings like this:
+    #   plot(x,y,main='# of patients')
+    #
+    # a better way:
+    #   ([^']*'[^']*') ... a pair of 's in a text
+    #   ([^"]*"[^"]*") ... a pair of "s in a text
+    #   (([^']*'[^']+')*([^"]*"[^"]*")*[^'"]*) .. a text with pairs of 's or "s not ending in #
+    gensub("(([^']*'[^']+')*([^\"]*\"[^\"]*\")*[^'\"]*)#.*$","\\1",1)
+    
+    if (prn) print
+    next
+}
