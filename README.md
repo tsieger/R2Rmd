@@ -19,6 +19,7 @@ To install the latest development version:
 ## Features
 
 R source enriched with the following tags gets converted to an Rmd document:
+```
 ##t - text line
 ##v<num> - vertical space
 ##p - new page
@@ -36,6 +37,6 @@ R source enriched with the following tags gets converted to an Rmd document:
 ##else - else branch
 ##elseif VAR - begin of conditional chunk that will be processed if VAR is nonzero
 ##endif - end of conditional chunk
-
+```
 
 See also the demo in the `demo` directory.
