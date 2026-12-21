@@ -7,11 +7,14 @@
 # ##v<num> - vertical space
 # ##p - new page
 # ##r <r expresion(s) to evaluate and display results>
+# ##rh <r expresion(s) to evaluate and display results without leading hashes>
 # ##re <r expresion(s) to show, evaluate and display results>
 # ##r{ [chunk_name] - begin of R code to evaluate and display results (with optional chunk name)
 # ##r} - end of R code
 # ##f{ [opts] - begin of picture (with optional figure options) 
 # ##f} - end of picture
+# ##verb{ - begin of block of verbatim Rmd
+# ##verb} - end of block of verbatim Rmd
 # ##set VAR=VALUE
 # ##if VAR - begin of conditional chunk that will be processed if VAR is nonzero
 # ##else - else branch
@@ -29,6 +32,9 @@
 # #-- text followed by R code (whose result gets shown)
 # ##t Data is:
 # ##r x
+#
+# #-- R code whose result gets shown w/out leading hashes
+# ##rh head(iris)
 #
 # #-- text line with inline R code
 # ##t The minimum of data is `r min(x)`.
@@ -53,6 +59,15 @@
 # plot(x,pch=19,frame=F)
 # ##f}
 
+#
+# Version history
+# v11
+#  - "##if <num>" supported
+# v12
+#  - "inf" renamed to "ifLevel"
+# v13
+#  - verbatim mode implemented
+
 function dbg(x) {
     print("    dbg: ",x)
 }
@@ -71,6 +86,12 @@ function beginRSingleLineCode() {
 function beginRSingleLineCodeWithEcho() {
     print ""
     print "```{r eval=TRUE, include=TRUE, echo=TRUE, results='markup', error=TRUE, message=FALSE, warning=FALSE}"
+    inCode=1
+    code=CODE_R_SINGLE_LINE
+}
+function beginRSingleLineCodeWoutHashes() {
+    print ""
+    print "```{r eval=TRUE, include=TRUE, echo=FALSE, results='markup', error=TRUE, message=FALSE, warning=FALSE, comment=''}"
     inCode=1
     code=CODE_R_SINGLE_LINE
 }
@@ -143,11 +164,11 @@ function isInCode() {
 
 BEGIN {
     DBG=0
-    if (DBG) dbg("R2Rmd v9")
+    if (DBG) dbg("R2Rmd v13")
     prn=1
-    ignore[0]=0
     inCode=0
-    inIf=0
+    ifLevel=0
+    inVerbatim=0
     code="" # one of CODE_xxx
     CODE_R="r"
     CODE_R_SINGLE_LINE="r-single-line"
@@ -184,38 +205,58 @@ END {
     var=$0
     gsub("^[[:space:]]*##if[[:space:]]+","",var)
     gsub("[[:space:]]*$","",var)
-    if (DBG) dbg("var "var)
-    inIf=inIf+1
-    if (!ignore[inIf-1]) {
-        if (DBG) dbg("parent \"if\" branch executed, process this \"elseif\"")
+    if (DBG) dbg("var " var)
+    ifLevel=ifLevel+1
+    if (DBG) dbg("if level: " ifLevel)
+    if (ifLevel==1 || !ignore[ifLevel-1]) {
+        if (DBG) {
+            if (ifLevel==1) {
+                dbg("on top level, process this \"if\"")
+            } else {
+                dbg("parent \"if\" branch executed, process this \"elseif\"")
+            }
+        }
         ign=0
         if (var in vars) {
             if (DBG) dbg("var defined")
-            if (DBG) dbg("var value:" vars[var])
+            if (DBG) dbg("var value: " vars[var])
             if (vars[var]==0) {
                 ign=1
             }
         } else {
-            dbg("Warning: var" var "does not exist.")
-            ign=1
+            if (DBG) dbg("var " var " does not exist, is it numeric?")
+            if (match(var,"^[[:digit:]]+$")>0) {
+                if (DBG) dbg("yes")
+                if (DBG) dbg("value " strtonum(var))
+                ign=strtonum(var)==0
+            } else {
+                if (DBG) dbg("Warning: " var "is neither numeric nor a defined var.")
+                ign=1
+            }
         }
     } else {
-        if (DBG) dbg("parent \"if\" branch not executed, ignore this \"elseif\"")
+        if (DBG) dbg("parent \"if\" branch not executed, ignore this \"if\"")
         ign=1
     }
-    ignore[inIf]=ign
+    ignore[ifLevel]=ign
     next
 }
 
 /^[[:space:]]*##elseif .*/ {
     if (DBG) dbg("*** elseif ***")
-    if (!inIf) {
+    if (!ifLevel) {
         print
         print("Error: not inside conditional block.")
     }
-    if (!ignore[inIf-1]) {
-        if (DBG) dbg("parent \"if\" branch executed, process this \"elseif\"")
-        if (ignore[inIf]) {
+    if (ifLevel==1 || !ignore[ifLevel-1]) {
+        if (DBG) {
+            if (ifLevel==1) {
+                dbg("on top level, process this \"elseif\"")
+            } else {
+                dbg("parent \"if\" branch executed, process this \"elseif\"")
+            }
+        }
+        if (ignore[ifLevel]) {
             if (DBG) dbg("\"if\" branch not executed, process the \"else\" branch")
             var=$0
             gsub("^[[:space:]]*##elseif[[:space:]]+","",var)
@@ -229,8 +270,15 @@ END {
                     ign=1
                 }
             } else {
-                print("Warning: var",var,"does not exist.")
-                ign=1
+                if (DBG) dbg("var " var " does not exist, is it numeric?")
+                if (match(var,"^[[:digit:]]+$")>0) {
+                    if (DBG) dbg("yes")
+                    if (DBG) dbg("value " strtonum(var))
+                    ign=strtonum(var)==0
+                } else {
+                    if (DBG) dbg("Warning: " var "is neither numeric nor a defined var.")
+                    ign=1
+                }
             }
         } else {
             if (DBG) dbg("\"if\" branch executed, ignoring the \"else\" branch")
@@ -241,40 +289,48 @@ END {
         ign=1
     }
     if (DBG) dbg("ignore now:" ign)
-    ignore[inIf]=ign
+    ignore[ifLevel]=ign
     next
 }
 
 /^[[:space:]]*##else/ {
     if (DBG) dbg("*** else ***")
-    if (!inIf) {
+    if (!ifLevel) {
         print
         print("Error: not inside conditional block.")
     }
-    if (!ignore[inIf-1]) {
-        if (DBG) dbg("parent \"if\" branch executed, process this \"elseif\"")
-        ignore[inIf]=1-ignore[inIf]
+    if (ifLevel==1 || !ignore[ifLevel-1]) {
+        if (DBG) {
+            if (ifLevel==1) {
+                dbg("on top level, process this \"elseif\"")
+            } else {
+                dbg("parent \"if\" branch executed, process this \"elseif\"")
+            }
+        }
+        ignore[ifLevel]=1-ignore[ifLevel]
     } else {
         if (DBG) dbg("parent \"if\" branch not executed, ignore this \"elseif\"")
-        ignore[inIf]=1
+        ignore[ifLevel]=1
     }
-    if (DBG) dbg("ignore now:" ignore[inIf])
+    if (DBG) dbg("ignore now:" ignore[ifLevel])
     next
 }
 
 /^[[:space:]]*##endif/ {
     if (DBG) dbg("*** endif ***")
-    if (inIf==0) {
+    if (ifLevel==0) {
         print
         print("Error: not inside conditional block.")
     }
-    inIf=inIf-1
-    delete ignore[inIf]
+    delete ignore[ifLevel]
+    ifLevel=ifLevel-1
+    if (DBG) dbg("if level: " ifLevel)
+    if (DBG) dbg("ignore now:" ignore[ifLevel])
     next
 }
 
 /^[[:space:]]*##t.*/ {
-    if (ignore[inIf]) next
+    if (ignore[ifLevel]) next
     if (isInCode()) {
         endCode()
     }
@@ -284,7 +340,7 @@ END {
 }
 
 /^[[:space:]]*##p.*/ {
-    if (ignore[inIf]) next
+    if (ignore[ifLevel]) next
     if (DBG) dbg("*** new page ***")
     if (isInCode()) {
         endCode()
@@ -294,7 +350,7 @@ END {
 }
 
 /^[[:space:]]*##r\{.*/ {
-    if (ignore[inIf]) next
+    if (ignore[ifLevel]) next
     if (DBG) dbg("*** r-multi-line-begin ***")
     if (DBG) dbg($0)
     if (isInCode()) {
@@ -306,14 +362,14 @@ END {
 }
 
 /^[[:space:]]*##r\}.*/ {
-    if (ignore[inIf]) next
+    if (ignore[ifLevel]) next
     if (DBG) dbg("*** r-multi-line-end ***")
     endCode()
     next
 }
 
 /^[[:space:]]*##re.*/ {
-    if (ignore[inIf]) next
+    if (ignore[ifLevel]) next
     if (DBG) dbg("*** r-single-line-begin-with-echo ***")
     if (DBG) dbg("isInRCode():" isInRCode())
     if (!isInRCode()) {
@@ -324,8 +380,20 @@ END {
     next
 }
 
+/^[[:space:]]*##rh.*/ {
+    if (ignore[ifLevel]) next
+    if (DBG) dbg("*** r-single-line-begin-wout-hashes ***")
+    if (DBG) dbg("isInRCode():" isInRCode())
+    if (!isInRCode()) {
+        beginRSingleLineCodeWoutHashes()
+    } 
+    gsub("^[[:space:]]*##rh[[:space:]]*","")
+    print
+    next
+}
+
 /^[[:space:]]*##r.*/ {
-    if (ignore[inIf]) next
+    if (ignore[ifLevel]) next
     if (DBG) dbg("*** r-single-line-begin ***")
     if (DBG) dbg("isInRCode():" isInRCode())
     if (!isInRCode()) {
@@ -336,9 +404,30 @@ END {
     next
 }
 
+# verbatim
+/^[[:space:]]*##verb{.*/ {
+    if (DBG) dbg("## verb{ ##")
+    if (ignore[ifLevel]) next
+    if (isInCode()) {
+        endCode()
+    }
+    if (DBG) dbg("entering verbatim mode")
+    inVerbatim=1
+}
+/^[[:space:]]*##verb}.*/ {
+    if (DBG) dbg("## verb} ##")
+    if (ignore[ifLevel]) next
+    if (!inVerbatim) {
+        print("Error: not inside verbatim block.")
+    }
+    if (DBG) dbg("leaving verbatim mode")
+    inVerbatim=0
+    next
+}
+
 # vertical space
 /^[[:space:]]*##v.*/ {
-    if (ignore[inIf]) next
+    if (ignore[ifLevel]) next
     if (isInCode()) {
         endCode()
     }
@@ -356,7 +445,7 @@ END {
 }
 
 /^[[:space:]]*##f{.*/ {
-    if (ignore[inIf]) next
+    if (ignore[ifLevel]) next
     if (isInCode()) {
         endCode()
     }
@@ -366,7 +455,7 @@ END {
 }
 
 /^[[:space:]]*##f}.*/ {
-    if (ignore[inIf]) next
+    if (ignore[ifLevel]) next
     endCode()
     next
 }
@@ -387,7 +476,7 @@ END {
 # or part of R code or a figure
     {
     if (DBG) print
-    if (ignore[inIf]) next
+    if (ignore[ifLevel]) next
 #    print("inCode=")
 #    print(inCode)
 #    print("code=")
@@ -397,28 +486,35 @@ END {
     }
     if (DBG) dbg("(empty pattern)")
     if (DBG) dbg("  length of $0:" length($0))
-    if (!isInCode() && length($0)) {
-        beginHiddenCode()
-        code="hidden"
+
+    if (inVerbatim) {
+        print
+    } else {
+        if (!isInCode() && length($0)) {
+            beginHiddenCode()
+            code="hidden"
+        }
+    
+        # remove trailing comments from R code to get rid of problems with lines like this:
+        #  y<-a$a
+        #  x<-1 # a comment
+        #  y<-a$a
+        # produces the error "! You can't use `macro parameter character #' in math mode."
+        #
+        # the following approach:
+        #   gsub("#.*$","")
+        # does NOT work, as it would remove from within character strings like this:
+        #   plot(x,y,main='# of patients')
+        #
+        # a better way:
+        #   ([^']*'[^']*') ... a pair of 's in a text
+        #   ([^"]*"[^"]*") ... a pair of "s in a text
+        #   (([^']*'[^']+')*([^"]*"[^"]*")*[^'"]*) .. a text with pairs of 's or "s not ending in #
+        gensub("(([^']*'[^']+')*([^\"]*\"[^\"]*\")*[^'\"]*)#.*$","\\1",1)
+
+        if (prn) {
+            print
+        }
     }
-    
-    # remove trailing comments from R code to get rid of problems with lines like this:
-    #  y<-a$a
-    #  x<-1 # a comment
-    #  y<-a$a
-    # produces the error "! You can't use `macro parameter character #' in math mode."
-    #
-    # the following approach:
-    #   gsub("#.*$","")
-    # does NOT work, as it would remove from within character strings like this:
-    #   plot(x,y,main='# of patients')
-    #
-    # a better way:
-    #   ([^']*'[^']*') ... a pair of 's in a text
-    #   ([^"]*"[^"]*") ... a pair of "s in a text
-    #   (([^']*'[^']+')*([^"]*"[^"]*")*[^'"]*) .. a text with pairs of 's or "s not ending in #
-    gensub("(([^']*'[^']+')*([^\"]*\"[^\"]*\")*[^'\"]*)#.*$","\\1",1)
-    
-    if (prn) print
     next
 }
