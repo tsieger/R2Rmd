@@ -1,6 +1,6 @@
 # R2Rmd
 
-A simple translator from R code enriched with special tags to Rmd document.
+A simple translator from an R code enriched with special tags to an Rmd document describing key parts of the code.
 
 
 ## Installation
